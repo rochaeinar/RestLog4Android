@@ -15,6 +15,12 @@
       "type": "console"
     },
     {
+      "type": "overlay",
+      "keepScreenOn": true,
+      "level": "verbose",
+      "maxEntries": 300
+    },
+    {
       "type": "logcat"
     },
     {

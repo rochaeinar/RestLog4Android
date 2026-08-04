@@ -5,5 +5,6 @@ public enum AppenderType {
     CONSOLE,
     LOGCAT,
     DATABASE,
-    FILE
+    FILE,
+    OVERLAY
 }

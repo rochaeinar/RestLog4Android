@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.net.Uri;
 
 import com.erc.log.helpers.AlarmHelper;
+import com.erc.log.overlay.LogOverlayManager;
 
 public class RestLogInitProvider extends ContentProvider {
 
@@ -29,6 +30,9 @@ public class RestLogInitProvider extends ContentProvider {
 
         AppContext.setContext(context);
         AlarmHelper.setAlarm(context);
+        // Track the foreground activity from process start; the log panel needs a host the
+        // moment it is enabled, which may be long after the first activity resumed.
+        LogOverlayManager.getInstance().installLifecycleTracking();
         super.attachInfo(context, providerInfo);
     }
 

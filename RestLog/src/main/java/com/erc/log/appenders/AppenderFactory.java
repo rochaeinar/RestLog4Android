@@ -25,6 +25,9 @@ public class AppenderFactory {
             case FILE:
                 appender = gson.fromJson(json, FileAppender.class);
                 break;
+            case OVERLAY:
+                appender = gson.fromJson(json, OverlayAppender.class);
+                break;
         }
         appender.setType(appenderType);
         return appender;

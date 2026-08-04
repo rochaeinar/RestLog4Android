@@ -12,6 +12,13 @@ public class Preferences {
     public static String JSON_CONFIGURATION_ASSETS = "json_configuration_assets";
     public static String OLDER_LOGS_DELETED = "older_logs_deleted";
 
+    // Geometry of the on-device log panel, so it reopens where the user left it.
+    public static String OVERLAY_X = "overlay_x";
+    public static String OVERLAY_Y = "overlay_y";
+    public static String OVERLAY_WIDTH = "overlay_width";
+    public static String OVERLAY_HEIGHT = "overlay_height";
+    public static String OVERLAY_COLLAPSED = "overlay_collapsed";
+
 
     public static String get(Context context, String name, String... default_) {
         String res = null;
