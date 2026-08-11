@@ -44,6 +44,12 @@ public class LogModel {
         DataBase.getInstance().execSQL("DELETE FROM LOG");
     }
 
+    public static ArrayList<LOG> getAllLogs() {
+        Options options = new Options();
+        options.orderBy("date", true);
+        return DataBase.getInstance().getAll(LOG.class, options);
+    }
+
     public static ArrayList<LOG> getLogsToDelete() {
         int deleteAfter = LogConfiguration.getInstance(AppContext.getContext()).getDeleteAfter();
         if (deleteAfter > 0) {

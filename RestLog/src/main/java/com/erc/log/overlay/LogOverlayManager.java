@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -14,6 +15,7 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import com.erc.log.AppContext;
 import com.erc.log.Constants;
@@ -24,12 +26,18 @@ import com.erc.log.appenders.OverlayAppender;
 import com.erc.log.configuration.Level;
 import com.erc.log.configuration.LogConfiguration;
 import com.erc.log.containers.LOG;
+import com.erc.log.model.LogModel;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.ref.WeakReference;
+import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Owns the state of the on-device log panel: the ring buffer, the host window and the
@@ -213,6 +221,33 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
         });
     }
 
+    /**
+     * Clears the panel and wipes every persisted log too. The database delete runs on a
+     * background thread: {@link LogModel#deleteAll()} hits SQLite directly and this can be
+     * called from the main thread.
+     */
+    public void clearAll() {
+        synchronized (lock) {
+            buffer.clear();
+        }
+        runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                rebuildView();
+            }
+        });
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    LogModel.deleteAll();
+                } catch (Exception e) {
+                    Log.w(Constants.TAG, "overlay: clearAll failed - " + e.getMessage());
+                }
+            }
+        }, "RestLog-ClearAll").start();
+    }
+
     public boolean isPaused() {
         synchronized (lock) {
             return paused;
@@ -343,6 +378,85 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
         } catch (Exception e) {
             Log.w(Constants.TAG, "overlay: share failed - " + e.getMessage());
         }
+    }
+
+    /**
+     * Dumps every persisted log (not just what the panel currently shows) to a text file in
+     * the device's Downloads folder. Runs entirely off the main thread: reading the whole
+     * table and writing a file can both take a while with a large history.
+     *
+     * @param deleteAfterExport when {@code true}, the database is wiped once the file has
+     *                          been written successfully; a failed export never deletes.
+     */
+    public void downloadLogs(final boolean deleteAfterExport) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean success = exportLogsToDownloads();
+                if (success && deleteAfterExport) {
+                    synchronized (lock) {
+                        buffer.clear();
+                    }
+                    try {
+                        LogModel.deleteAll();
+                    } catch (Exception e) {
+                        Log.w(Constants.TAG, "overlay: downloadLogs delete failed - " + e.getMessage());
+                    }
+                }
+                final boolean deleted = success && deleteAfterExport;
+                runOnMain(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (deleted) {
+                            rebuildView();
+                        }
+                        notifyDownloadResult(success);
+                    }
+                });
+            }
+        }, "RestLog-Download").start();
+    }
+
+    private boolean exportLogsToDownloads() {
+        ArrayList<LOG> logs;
+        try {
+            logs = LogModel.getAllLogs();
+        } catch (Exception e) {
+            Log.w(Constants.TAG, "overlay: downloadLogs read failed - " + e.getMessage());
+            return false;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (LOG log : logs) {
+            sb.append(LogOverlayView.formatLine(new Entry(log))).append('\n');
+        }
+        File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        String fileName = "restlog_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".txt";
+        try {
+            if (!downloadsDir.exists()) {
+                downloadsDir.mkdirs();
+            }
+            FileOutputStream out = new FileOutputStream(new File(downloadsDir, fileName));
+            try {
+                out.write(sb.toString().getBytes());
+            } finally {
+                out.close();
+            }
+            return true;
+        } catch (Exception e) {
+            Log.w(Constants.TAG, "overlay: downloadLogs write failed - " + e.getMessage());
+            return false;
+        }
+    }
+
+    private void notifyDownloadResult(boolean success) {
+        Context context = AppContext.getContext();
+        if (context == null) {
+            return;
+        }
+        Toast.makeText(context,
+                success ? "RestLog: logs exported to Downloads" : "RestLog: export failed",
+                Toast.LENGTH_LONG).show();
     }
 
     // ------------------------------------------------------------------

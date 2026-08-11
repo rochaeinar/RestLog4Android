@@ -67,10 +67,14 @@ class LogOverlayView extends LinearLayout {
     private TextView title;
     private TextView filterButton;
     private TextView pauseButton;
+    private TextView keepScreenButton;
     private TextView shareButton;
+    private TextView downloadButton;
     private TextView clearButton;
     private TextView closeButton;
     private View separator;
+    private LinearLayout clearConfirm;
+    private LinearLayout downloadConfirm;
     private EditText filterInput;
     private ScrollView scrollView;
     private TextView console;
@@ -108,6 +112,8 @@ class LogOverlayView extends LinearLayout {
         setClipChildren(true);
         buildHeader();
         buildSeparator();
+        buildClearConfirm();
+        buildDownloadConfirm();
         buildFilterInput();
         buildConsole();
         buildResizeHandle();
@@ -152,7 +158,9 @@ class LogOverlayView extends LinearLayout {
 
         filterButton = headerButton("FIND");
         pauseButton = headerButton("PAUSE");
+        keepScreenButton = headerButton("SCR");
         shareButton = headerButton("SHARE");
+        downloadButton = headerButton("DL");
         clearButton = headerButton("CLR");
         closeButton = headerButton("X");
 
@@ -169,16 +177,28 @@ class LogOverlayView extends LinearLayout {
                 syncPauseButton();
             }
         });
+        keepScreenButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                manager.setKeepScreenOn(!manager.getConfig().isKeepScreenOn());
+            }
+        });
         shareButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
                 manager.share();
             }
         });
+        downloadButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleDownloadConfirm();
+            }
+        });
         clearButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                manager.clear();
+                toggleClearConfirm();
             }
         });
         closeButton.setOnClickListener(new OnClickListener() {
@@ -207,6 +227,16 @@ class LogOverlayView extends LinearLayout {
     }
 
     private TextView headerButton(String label) {
+        TextView button = smallButton(label);
+        LayoutParams params = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(3), 0, 0, 0);
+        button.setLayoutParams(params);
+        header.addView(button);
+        return button;
+    }
+
+    /** Same pill styling as a header button, but not attached to any parent yet. */
+    private TextView smallButton(String label) {
         TextView button = new TextView(getContext());
         button.setText(label);
         button.setTextColor(Color.WHITE);
@@ -223,12 +253,141 @@ class LogOverlayView extends LinearLayout {
         background.setStroke(dp(1), Color.parseColor("#5A5A5A"));
         background.setCornerRadius(dp(4));
         button.setBackground(background);
-
-        LayoutParams params = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        params.setMargins(dp(3), 0, 0, 0);
-        button.setLayoutParams(params);
-        header.addView(button);
         return button;
+    }
+
+    /**
+     * Row shown under the header when CLR is pressed: clearing is destructive enough that it
+     * needs an explicit choice between wiping only what is on screen and wiping the database
+     * that backs it, rather than a single button that silently does the more permanent thing.
+     */
+    private void buildClearConfirm() {
+        clearConfirm = new LinearLayout(getContext());
+        clearConfirm.setOrientation(HORIZONTAL);
+        clearConfirm.setGravity(Gravity.CENTER_VERTICAL);
+        clearConfirm.setVisibility(GONE);
+        clearConfirm.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        TextView label = new TextView(getContext());
+        label.setText("Clear:");
+        label.setTextColor(Color.parseColor("#BBBBBB"));
+        label.setTypeface(Typeface.MONOSPACE);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        LayoutParams labelParams = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.setMargins(dp(6), 0, 0, 0);
+        label.setLayoutParams(labelParams);
+        clearConfirm.addView(label);
+
+        TextView screenButton = smallButton("SCREEN");
+        TextView allDataButton = smallButton("ALL DATA");
+        TextView cancelButton = smallButton("CANCEL");
+
+        LayoutParams buttonParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        buttonParams.setMargins(dp(3), 0, dp(3), dp(4));
+        screenButton.setLayoutParams(buttonParams);
+
+        LayoutParams allDataParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        allDataParams.setMargins(dp(3), 0, dp(3), dp(4));
+        allDataButton.setLayoutParams(allDataParams);
+        allDataButton.setTextColor(COLOR_ERROR);
+
+        LayoutParams cancelParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        cancelParams.setMargins(dp(3), 0, dp(6), dp(4));
+        cancelButton.setLayoutParams(cancelParams);
+
+        screenButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                manager.clear();
+                hideClearConfirm();
+            }
+        });
+        allDataButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                manager.clearAll();
+                hideClearConfirm();
+            }
+        });
+        cancelButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideClearConfirm();
+            }
+        });
+
+        clearConfirm.addView(screenButton);
+        clearConfirm.addView(allDataButton);
+        clearConfirm.addView(cancelButton);
+
+        addView(clearConfirm);
+    }
+
+    /**
+     * Row shown under the header when DL is pressed: exporting always writes every
+     * persisted log to Downloads, but whether the database is wiped afterwards is a
+     * separate, explicit choice rather than a side effect of exporting.
+     */
+    private void buildDownloadConfirm() {
+        downloadConfirm = new LinearLayout(getContext());
+        downloadConfirm.setOrientation(HORIZONTAL);
+        downloadConfirm.setGravity(Gravity.CENTER_VERTICAL);
+        downloadConfirm.setVisibility(GONE);
+        downloadConfirm.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        TextView label = new TextView(getContext());
+        label.setText("Export:");
+        label.setTextColor(Color.parseColor("#BBBBBB"));
+        label.setTypeface(Typeface.MONOSPACE);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        LayoutParams labelParams = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.setMargins(dp(6), 0, 0, 0);
+        label.setLayoutParams(labelParams);
+        downloadConfirm.addView(label);
+
+        TextView exportOnlyButton = smallButton("EXPORT");
+        TextView exportDeleteButton = smallButton("EXPORT+DEL");
+        TextView cancelButton = smallButton("CANCEL");
+
+        LayoutParams exportOnlyParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        exportOnlyParams.setMargins(dp(3), 0, dp(3), dp(4));
+        exportOnlyButton.setLayoutParams(exportOnlyParams);
+
+        LayoutParams exportDeleteParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        exportDeleteParams.setMargins(dp(3), 0, dp(3), dp(4));
+        exportDeleteButton.setLayoutParams(exportDeleteParams);
+        exportDeleteButton.setTextColor(COLOR_ERROR);
+
+        LayoutParams cancelParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        cancelParams.setMargins(dp(3), 0, dp(6), dp(4));
+        cancelButton.setLayoutParams(cancelParams);
+
+        exportOnlyButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                manager.downloadLogs(false);
+                hideDownloadConfirm();
+            }
+        });
+        exportDeleteButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                manager.downloadLogs(true);
+                hideDownloadConfirm();
+            }
+        });
+        cancelButton.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideDownloadConfirm();
+            }
+        });
+
+        downloadConfirm.addView(exportOnlyButton);
+        downloadConfirm.addView(exportDeleteButton);
+        downloadConfirm.addView(cancelButton);
+
+        addView(downloadConfirm);
     }
 
     private void buildFilterInput() {
@@ -354,6 +513,7 @@ class LogOverlayView extends LinearLayout {
         restoreGeometry();
         setCollapsed(resolveInitialCollapsed());
         syncPauseButton();
+        syncKeepScreenButton();
     }
 
     private boolean resolveInitialCollapsed() {
@@ -529,6 +689,8 @@ class LogOverlayView extends LinearLayout {
         ((View) resizeHandle.getParent()).setVisibility(panelVisibility);
         if (value) {
             hideFilterInput();
+            hideClearConfirm();
+            hideDownloadConfirm();
         }
         bubble.setVisibility(value ? VISIBLE : GONE);
 
@@ -665,6 +827,8 @@ class LogOverlayView extends LinearLayout {
         if (filterInput.getVisibility() == VISIBLE) {
             hideFilterInput();
         } else {
+            hideClearConfirm();
+            hideDownloadConfirm();
             filterInput.setVisibility(VISIBLE);
             setSystemWindowFocusable(true);
             filterInput.requestFocus();
@@ -676,6 +840,34 @@ class LogOverlayView extends LinearLayout {
         filterInput.setText("");
         setSystemWindowFocusable(false);
         manager.setTextFilter("");
+    }
+
+    private void toggleClearConfirm() {
+        if (clearConfirm.getVisibility() == VISIBLE) {
+            hideClearConfirm();
+        } else {
+            hideFilterInput();
+            hideDownloadConfirm();
+            clearConfirm.setVisibility(VISIBLE);
+        }
+    }
+
+    private void hideClearConfirm() {
+        clearConfirm.setVisibility(GONE);
+    }
+
+    private void toggleDownloadConfirm() {
+        if (downloadConfirm.getVisibility() == VISIBLE) {
+            hideDownloadConfirm();
+        } else {
+            hideFilterInput();
+            hideClearConfirm();
+            downloadConfirm.setVisibility(VISIBLE);
+        }
+    }
+
+    private void hideDownloadConfirm() {
+        downloadConfirm.setVisibility(GONE);
     }
 
     /**
@@ -703,6 +895,12 @@ class LogOverlayView extends LinearLayout {
         boolean paused = manager.isPaused();
         pauseButton.setText(paused ? "RUN" : "PAUSE");
         pauseButton.setTextColor(paused ? COLOR_WARN : Color.WHITE);
+    }
+
+    /** Reflects whether the panel is holding the screen awake, an explicit user toggle. */
+    private void syncKeepScreenButton() {
+        boolean keepOn = config.isKeepScreenOn();
+        keepScreenButton.setTextColor(keepOn ? COLOR_WARN : Color.WHITE);
     }
 
     // ------------------------------------------------------------------
