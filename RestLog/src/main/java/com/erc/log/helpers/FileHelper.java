@@ -25,7 +25,7 @@ public class FileHelper {
             in = new FileInputStream(inputPath + inputFile);
             out = new FileOutputStream(outputPath + inputFile);
 
-            byte[] buffer = new byte[1024];
+            byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) != -1) {
                 out.write(buffer, 0, read);
@@ -90,7 +90,7 @@ public class FileHelper {
             in = new FileInputStream(inputPath + "/" + inputFile);
             out = new FileOutputStream(outputPath + "/" + outputFile_);
 
-            byte[] buffer = new byte[1024];
+            byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) != -1) {
                 out.write(buffer, 0, read);

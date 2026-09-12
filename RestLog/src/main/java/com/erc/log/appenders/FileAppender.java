@@ -14,16 +14,52 @@ import com.google.gson.Gson;
 
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.Date;
 import java.util.List;
 
 public class FileAppender extends BaseAppender {
 
+    /**
+     * Optional value for {@link #destination}: writes directly to the app-specific external
+     * storage directory ({@code context.getExternalFilesDir(null)}, e.g.
+     * {@code /Android/data/<package>/files/...}). No permission is required on any API level
+     * and, unlike the public Downloads folder, the app can freely delete its own files there
+     * (not subject to scoped-storage restrictions), which is what makes automatic
+     * {@link #retentionDays} purging possible.
+     */
+    private static final String DESTINATION_APP_EXTERNAL = "app_external";
+
     private String nameFormat;
     private String format;
     private String path;
 
+    /**
+     * Where log files are written. Defaults (null/unrecognized/omitted) to the legacy
+     * behaviour: internal storage, moved to the public Downloads folder daily by
+     * {@link com.erc.log.services.MoveLogsJobIntentService}. Set to {@code "app_external"} to
+     * write straight to app-specific external storage instead, viewable without exporting and
+     * safely auto-purgeable. Left as a plain String (not an enum) so an unrecognized future
+     * value never fails Gson deserialization - it just falls back to legacy behaviour.
+     */
+    private String destination;
+
+    /**
+     * Days to keep a file before it is eligible for automatic deletion. {@code 0} (the
+     * Gson default when the field is absent from JSON) disables purging entirely, preserving
+     * existing configurations' behaviour untouched.
+     */
+    private int retentionDays;
+
     public FileAppender() {
+    }
+
+    public boolean usesAppExternalDestination() {
+        return DESTINATION_APP_EXTERNAL.equalsIgnoreCase(destination);
+    }
+
+    public int getRetentionDays() {
+        return retentionDays;
     }
 
     @Override
@@ -193,9 +229,28 @@ public class FileAppender extends BaseAppender {
         }
 
         return StringUtil.format("{0}/{1}/{2}.{3}",
-                Util.getAppPath(AppContext.getContext()) + "files",
+                getBaseDir(),
                 path,
                 DateHelper.getDateWithFormat(new Date(), nameFormat),
                 format.toLowerCase());
+    }
+
+    /**
+     * Resolves the root directory files are written under. Falls back to the legacy
+     * internal-storage path whenever app-external storage was requested but is not currently
+     * available (e.g. unmounted shared storage) - logging must degrade gracefully, never throw.
+     */
+    private String getBaseDir() {
+        if (usesAppExternalDestination()) {
+            try {
+                File externalDir = AppContext.getContext().getExternalFilesDir(null);
+                if (externalDir != null) {
+                    return externalDir.getAbsolutePath();
+                }
+            } catch (Exception e) {
+                // Fall through to internal storage below.
+            }
+        }
+        return Util.getAppPath(AppContext.getContext()) + "files";
     }
 }

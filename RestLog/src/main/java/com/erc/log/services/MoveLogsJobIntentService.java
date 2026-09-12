@@ -55,6 +55,16 @@ public class MoveLogsJobIntentService extends SafeJobIntentService {
 
     @Override
     protected void onHandleWork(@NonNull Intent intent) {
+        // Logging is a secondary feature: whatever goes wrong in here must never propagate
+        // and take the host app down (e.g. crash a daily background job it never asked about).
+        try {
+            handleWork(intent);
+        } catch (Throwable t) {
+            Log.e(Constants.TAG, "MoveLogsJob: unexpected failure, skipping this run", t);
+        }
+    }
+
+    private void handleWork(@NonNull Intent intent) {
         Log.w(Constants.TAG, "MoveLogsJob: STARTING");
         FileAppender fileAppender = ((FileAppender) LogConfiguration
                 .getInstance(AppContext.getContext())
@@ -71,8 +81,54 @@ public class MoveLogsJobIntentService extends SafeJobIntentService {
             deleteAllLogs(fileAppender);
         } else if (intent.getBooleanExtra("copy", false)) {
             copy(fileAppender);
+        } else if (fileAppender.usesAppExternalDestination()) {
+            // Files already live in their final, permission-free, user-visible location -
+            // there is nothing to move. Just enforce the retention window in place.
+            purgeOldFiles(fileAppender);
         } else {
             moveAndDeleteLogs(fileAppender);
+        }
+    }
+
+    /**
+     * Deletes files tracked by {@link FilesModel} older than {@link FileAppender#getRetentionDays()}.
+     * A no-op when retention is disabled (0/unset). Every file is handled independently so one
+     * failure (already gone, storage briefly unavailable, etc.) never blocks the rest, and the
+     * tracking row is always dropped afterwards so an undeletable file can't be retried forever.
+     */
+    private void purgeOldFiles(FileAppender fileAppender) {
+        int retentionDays = fileAppender.getRetentionDays();
+        if (retentionDays <= 0) {
+            return;
+        }
+
+        ArrayList<FILE> oldFiles = FilesModel.getFilesOlderThan(retentionDays);
+        int deleted = 0;
+        for (FILE file : oldFiles) {
+            try {
+                if (FileHelper.deleteFile(file.fullPath)) {
+                    deleted++;
+                }
+                FileHelper.deleteFile(file.fullPath + "-journal");
+            } catch (Throwable t) {
+                Log.e(Constants.TAG, "PurgeOldFiles: failed to delete " + file.fullPath, t);
+            } finally {
+                FilesModel.deleteFile(file.id);
+            }
+        }
+        Log.w(Constants.TAG, "PurgeOldFiles: deleted " + deleted + "/" + oldFiles.size()
+                + " file(s) older than " + retentionDays + " day(s)");
+
+        // Independent of where FILE-tracked log files live, still enforce the LOG-table
+        // retention window (used by e.g. RestAppender) so switching destinations never
+        // silently disables that cleanup for other consumers of this shared library.
+        pruneOldLogRows();
+    }
+
+    private void pruneOldLogRows() {
+        ArrayList<LOG> logs = LogModel.getLogsToDelete();
+        for (LOG log : logs) {
+            LogModel.delete(log.id);
         }
     }
 
@@ -102,10 +158,7 @@ public class MoveLogsJobIntentService extends SafeJobIntentService {
             FilesModel.deleteFile(file.id);
         }
 
-        ArrayList<LOG> logs = LogModel.getLogsToDelete();
-        for (LOG log : logs) {
-            LogModel.delete(log.id);
-        }
+        pruneOldLogRows();
         Log.w(Constants.TAG, "DeleteAllLogs: files " + files.size());
     }
 
@@ -126,11 +179,7 @@ public class MoveLogsJobIntentService extends SafeJobIntentService {
             }
         }
 
-        ArrayList<LOG> logs = LogModel.getLogsToDelete();
-
-        for (LOG log : logs) {
-            LogModel.delete(log.id);
-        }
+        pruneOldLogRows();
         Log.w(Constants.TAG, "MoveLogsJob: files " + files.size());
     }
 
