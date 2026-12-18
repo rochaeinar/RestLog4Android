@@ -20,6 +20,9 @@ public class LogOverlayConfig {
     /** Panel keeps at most this many entries in memory. */
     static final int DEFAULT_MAX_ENTRIES = 300;
 
+    /** How many past entries to reload from disk the moment the panel is (re)activated. */
+    static final int DEFAULT_HISTORY_PRELOAD = 100;
+
     private boolean enabled = true;
     private boolean keepScreenOn = false;
     private Level level = Level.VERBOSE;
@@ -30,6 +33,7 @@ public class LogOverlayConfig {
     private boolean rememberPosition = true;
     private boolean systemOverlay = false;
     private boolean force = false;
+    private int historyPreload = DEFAULT_HISTORY_PRELOAD;
 
     public LogOverlayConfig() {
     }
@@ -49,6 +53,7 @@ public class LogOverlayConfig {
         this.rememberPosition = other.rememberPosition;
         this.systemOverlay = other.systemOverlay;
         this.force = other.force;
+        this.historyPreload = other.historyPreload;
     }
 
     public boolean isEnabled() {
@@ -159,6 +164,21 @@ public class LogOverlayConfig {
      */
     public LogOverlayConfig force(boolean force) {
         this.force = force;
+        return this;
+    }
+
+    public int getHistoryPreload() {
+        return historyPreload;
+    }
+
+    /**
+     * How many past entries to reload from the panel's own persisted history right after
+     * activation, so it is not empty on first open or after an app restart. {@code 0} turns
+     * preloading off. Capped at {@link #maxEntries}: no point loading more than the buffer
+     * can hold.
+     */
+    public LogOverlayConfig historyPreload(int historyPreload) {
+        this.historyPreload = Math.max(0, historyPreload);
         return this;
     }
 }

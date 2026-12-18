@@ -29,6 +29,7 @@ public class OverlayAppender extends BaseAppender {
     private Boolean rememberPosition;
     private Boolean systemOverlay;
     private Boolean force;
+    private Integer historyPreload;
 
     /** The panel is switched on the first time a log reaches it, never at parse time. */
     private transient boolean bound;
@@ -100,6 +101,9 @@ public class OverlayAppender extends BaseAppender {
         }
         if (force != null) {
             config.force(force);
+        }
+        if (historyPreload != null) {
+            config.historyPreload(historyPreload);
         }
         return config;
     }

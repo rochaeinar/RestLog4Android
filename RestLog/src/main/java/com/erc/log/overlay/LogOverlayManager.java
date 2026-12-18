@@ -77,6 +77,7 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
     private final Object lock = new Object();
     private final Deque<Entry> buffer = new ArrayDeque<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final OverlayHistoryStore historyStore = new OverlayHistoryStore();
 
     private LogOverlayConfig config = new LogOverlayConfig();
     private boolean active;
@@ -133,12 +134,21 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
      */
     public void enable(LogOverlayConfig newConfig) {
         LogOverlayConfig snapshot = new LogOverlayConfig(newConfig);
+        boolean shouldPreload;
         synchronized (lock) {
             config = snapshot;
             active = true;
             trimLocked();
+            // Only seed from disk on a genuinely fresh activation (first-ever enable, or the
+            // first one after an app restart). If the buffer already has live entries - e.g.
+            // disable() then enable() again within the same process - reloading history would
+            // just duplicate what is already there.
+            shouldPreload = buffer.isEmpty();
         }
         registerLifecycle();
+        if (shouldPreload && snapshot.getHistoryPreload() > 0) {
+            preloadHistory(Math.min(snapshot.getHistoryPreload(), snapshot.getMaxEntries()));
+        }
         runOnMain(new Runnable() {
             @Override
             public void run() {
@@ -150,6 +160,39 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
                 }
             }
         });
+    }
+
+    /**
+     * Reloads the last {@code limit} persisted entries so the panel is not empty right after
+     * activation. Runs off the calling thread - a DB read should never block {@link #enable}.
+     */
+    private void preloadHistory(final int limit) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                List<LOG> logs = historyStore.getLast(limit);
+                if (logs.isEmpty()) {
+                    return;
+                }
+                synchronized (lock) {
+                    if (!buffer.isEmpty()) {
+                        // Lost the race against a live log (or a second enable()); the
+                        // buffer already reflects reality, don't prepend stale history.
+                        return;
+                    }
+                    for (LOG log : logs) {
+                        buffer.add(new Entry(log));
+                    }
+                    trimLocked();
+                }
+                runOnMain(new Runnable() {
+                    @Override
+                    public void run() {
+                        rebuildView();
+                    }
+                });
+            }
+        }, "RestLog-OverlayHistoryPreload").start();
     }
 
     public void disable() {
@@ -170,7 +213,8 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
 
     /**
      * Accepts a log coming from {@link com.erc.log.appenders.OverlayAppender}. Runs on the
-     * dispatcher thread: it only touches the buffer and schedules a repaint.
+     * dispatcher thread: it touches the buffer, persists a copy for {@link #preloadHistory}
+     * to find after a restart, and schedules a repaint.
      */
     public void offer(LOG log) {
         if (log == null) {
@@ -188,6 +232,7 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
                 schedule = true;
             }
         }
+        historyStore.add(log);
         if (schedule) {
             mainHandler.postDelayed(flushRunnable, FLUSH_DELAY_MS);
         }
@@ -222,9 +267,9 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
     }
 
     /**
-     * Clears the panel and wipes every persisted log too. The database delete runs on a
-     * background thread: {@link LogModel#deleteAll()} hits SQLite directly and this can be
-     * called from the main thread.
+     * Clears the panel and wipes its persisted history too, so a restart does not bring the
+     * just-cleared entries back via {@link #preloadHistory}. The delete runs on a background
+     * thread: it hits SQLite directly and this can be called from the main thread.
      */
     public void clearAll() {
         synchronized (lock) {
@@ -239,11 +284,7 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
         new Thread(new Runnable() {
             @Override
             public void run() {
-                try {
-                    LogModel.deleteAll();
-                } catch (Exception e) {
-                    Log.w(Constants.TAG, "overlay: clearAll failed - " + e.getMessage());
-                }
+                historyStore.clear();
             }
         }, "RestLog-ClearAll").start();
     }
@@ -381,11 +422,17 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
     }
 
     /**
-     * Dumps every persisted log (not just what the panel currently shows) to a text file in
-     * the device's Downloads folder. Runs entirely off the main thread: reading the whole
-     * table and writing a file can both take a while with a large history.
+     * Dumps every log currently held in the panel's buffer (not filtered by the text/level
+     * filter the user may have typed - that's what {@link #exportVisible()} is for) to a
+     * text file in the device's Downloads folder. Runs entirely off the main thread: writing
+     * a file can take a while with a large history.
+     * <p>
+     * This intentionally reads the in-memory buffer, not {@link LogModel}'s database: that
+     * table is only ever populated by {@code RestAppender}'s forwarding queue, which is
+     * unrelated to the overlay panel and normally empty, so reading from it produced an
+     * empty export file regardless of how many logs the panel had collected.
      *
-     * @param deleteAfterExport when {@code true}, the database is wiped once the file has
+     * @param deleteAfterExport when {@code true}, the buffer is cleared once the file has
      *                          been written successfully; a failed export never deletes.
      */
     public void downloadLogs(final boolean deleteAfterExport) {
@@ -396,11 +443,6 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
                 if (success && deleteAfterExport) {
                     synchronized (lock) {
                         buffer.clear();
-                    }
-                    try {
-                        LogModel.deleteAll();
-                    } catch (Exception e) {
-                        Log.w(Constants.TAG, "overlay: downloadLogs delete failed - " + e.getMessage());
                     }
                 }
                 final boolean deleted = success && deleteAfterExport;
@@ -418,16 +460,11 @@ public final class LogOverlayManager implements Application.ActivityLifecycleCal
     }
 
     private boolean exportLogsToDownloads() {
-        ArrayList<LOG> logs;
-        try {
-            logs = LogModel.getAllLogs();
-        } catch (Exception e) {
-            Log.w(Constants.TAG, "overlay: downloadLogs read failed - " + e.getMessage());
-            return false;
-        }
         StringBuilder sb = new StringBuilder();
-        for (LOG log : logs) {
-            sb.append(LogOverlayView.formatLine(new Entry(log))).append('\n');
+        synchronized (lock) {
+            for (Entry entry : buffer) {
+                sb.append(LogOverlayView.formatLine(entry)).append('\n');
+            }
         }
         File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         String fileName = "restlog_"
