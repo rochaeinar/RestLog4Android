@@ -7,7 +7,9 @@ import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 
+import com.erc.log.configuration.LogConfiguration;
 import com.erc.log.helpers.AlarmHelper;
+import com.erc.log.helpers.BackgroundPreload;
 import com.erc.log.overlay.LogOverlayManager;
 
 public class RestLogInitProvider extends ContentProvider {
@@ -29,6 +31,10 @@ public class RestLogInitProvider extends ContentProvider {
         }
 
         AppContext.setContext(context);
+        // Read the configuration now, off the main thread (BackgroundPreload).
+        final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        BackgroundPreload.start(BackgroundPreload.thread("restlog-preload"),
+                () -> LogConfiguration.getInstance(appContext));
         AlarmHelper.setAlarm(context);
         // Track the foreground activity from process start; the log panel needs a host the
         // moment it is enabled, which may be long after the first activity resumed.

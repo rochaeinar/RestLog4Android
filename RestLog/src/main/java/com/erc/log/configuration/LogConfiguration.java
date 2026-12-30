@@ -162,7 +162,7 @@ public class LogConfiguration {
         return new LogConfiguration();
     }
 
-    private static void loadConfiguration(Context context) {
+    private static synchronized void loadConfiguration(Context context) {
         String jsonFile = null;
         String jsonFilePreferences = Preferences.get(context, Preferences.JSON_CONFIGURATION, "");
         String jsonFileAssets = AssetsHelper.readTextFromAssets(context, FILE_NAME);
