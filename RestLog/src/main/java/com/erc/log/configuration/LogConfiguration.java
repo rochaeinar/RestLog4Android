@@ -29,14 +29,30 @@ public class LogConfiguration {
 
     private static LogConfiguration ourInstance;
 
-    public static LogConfiguration getInstance(Context context) {
+    public static synchronized LogConfiguration getInstance(Context context) {
         if (ourInstance == null) {
+            if (context == null) {
+                // No context yet: RestLogInitProvider did not run in this process (Android
+                // starts some processes without the app's content providers, e.g. for a
+                // backup, and a job or receiver can still log there). The configuration
+                // cannot be read: logging is off for that call, and the real configuration
+                // loads on the first call that has a context. It crashed before
+                // (NullPointerException in AssetsHelper.readTextFromAssets).
+                return withoutContext();
+            }
             loadConfiguration(context);
         }
         return ourInstance;
     }
 
-    public static void clear() {
+    /** The configuration when there is no context to read it: nothing is logged. */
+    static LogConfiguration withoutContext() {
+        LogConfiguration configuration = new LogConfiguration();
+        configuration.enabled = false;
+        return configuration;
+    }
+
+    public static synchronized void clear() {
         ourInstance = null;
     }
 

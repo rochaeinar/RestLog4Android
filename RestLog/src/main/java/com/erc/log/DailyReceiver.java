@@ -14,6 +14,8 @@ public class DailyReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         Log.w(Constants.TAG, "DailyReceiver");
         AlarmHelper.setAlarm(context);
-        MoveLogsJobIntentService.moveFilesFromYesterday(AppContext.getContext());
+        // The receiver's own context: AppContext is null when the process started without
+        // RestLogInitProvider, and enqueueWork(null) would crash.
+        MoveLogsJobIntentService.moveFilesFromYesterday(context.getApplicationContext());
     }
 }

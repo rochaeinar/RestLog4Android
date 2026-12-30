@@ -34,8 +34,9 @@ public class AlarmHelper {
 
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         Intent intent = new Intent(context, DailyReceiver.class);
-        intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-        PendingIntent pIntent = PendingIntent.getBroadcast(context.getApplicationContext(), 235, intent, FlagsHelper.getIntentFlag());
+        intent.addFlags(DailyAlarmIntent.receiverFlags());
+        PendingIntent pIntent = PendingIntent.getBroadcast(context.getApplicationContext(), 235, intent,
+                DailyAlarmIntent.pendingIntentFlags(Build.VERSION.SDK_INT));
 
         if (hasExactAlarmPermission(context.getApplicationContext())) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
