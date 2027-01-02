@@ -9,6 +9,8 @@ import android.util.Log;
 
 import androidx.annotation.RequiresApi;
 
+import com.erc.log.helpers.JobParamsHolder;
+
 /**
  * issue: https://github.com/evernote/android-job/issues/255
  *
@@ -24,8 +26,8 @@ public class SafeJobServiceEngineImpl extends JobServiceEngine
     static final boolean DEBUG = false;
 
     final JobIntentService mService;
-    final Object mLock = new Object();
-    JobParameters mParams;
+    // The binder calls on the parameters run outside this holder's lock (JobParamsHolder).
+    final JobParamsHolder<JobParameters> mParams = new JobParamsHolder<>();
 
     final class WrapperWorkItem implements JobIntentService.GenericWorkItem {
         final JobWorkItem mJobWork;
@@ -41,17 +43,16 @@ public class SafeJobServiceEngineImpl extends JobServiceEngine
 
         @Override
         public void complete() {
-            synchronized (mLock) {
-                if (mParams != null) {
-                    try {
-                        mParams.completeWork(mJobWork);
-                    } catch (SecurityException | IllegalArgumentException exception) {
-                        // ignore lang.IllegalArgumentException: Given work is not active: JobWorkItem
-                        // ignore SecurityException: Caller no longer running
-                        exception.printStackTrace();
-                    }
+            mParams.withParams(params -> {
+                try {
+                    params.completeWork(mJobWork);
+                } catch (SecurityException | IllegalArgumentException | IllegalStateException exception) {
+                    // ignore lang.IllegalArgumentException: Given work is not active: JobWorkItem
+                    // ignore SecurityException: Caller no longer running
+                    exception.printStackTrace();
                 }
-            }
+                return null;
+            });
         }
     }
 
@@ -68,7 +69,7 @@ public class SafeJobServiceEngineImpl extends JobServiceEngine
     @Override
     public boolean onStartJob(JobParameters params) {
         if (DEBUG) Log.d(TAG, "onStartJob: " + params);
-        mParams = params;
+        mParams.set(params);
         // We can now start dequeuing work!
         mService.ensureProcessorRunningLocked(false);
         return true;
@@ -78,11 +79,9 @@ public class SafeJobServiceEngineImpl extends JobServiceEngine
     public boolean onStopJob(JobParameters params) {
         if (DEBUG) Log.d(TAG, "onStartJob: " + params);
         boolean result = mService.doStopCurrentWork();
-        synchronized (mLock) {
-            // Once we return, the job is stopped, so its JobParameters are no
-            // longer valid and we should not be doing anything with them.
-            mParams = null;
-        }
+        // Once we return, the job is stopped, so its JobParameters are no
+        // longer valid and we should not be doing anything with them.
+        mParams.clear();
         return result;
     }
 
@@ -91,18 +90,15 @@ public class SafeJobServiceEngineImpl extends JobServiceEngine
      */
     @Override
     public JobIntentService.GenericWorkItem dequeueWork() {
-        JobWorkItem work = null;
-        synchronized (mLock) {
-            if (mParams == null) {
-                return null;
-            }
+        JobWorkItem work = mParams.withParams(params -> {
             try {
-                work = mParams.dequeueWork();
-            } catch (SecurityException se) {
+                return params.dequeueWork();
+            } catch (SecurityException | IllegalStateException se) {
                 //ignore
                 se.printStackTrace();
+                return null;
             }
-        }
+        });
         if (work != null) {
             work.getIntent().setExtrasClassLoader(mService.getClassLoader());
             return new WrapperWorkItem(work);

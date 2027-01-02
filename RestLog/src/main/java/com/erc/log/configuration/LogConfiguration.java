@@ -27,7 +27,8 @@ public class LogConfiguration {
 
     private static final String FILE_NAME = "rest-log.json";
 
-    private static LogConfiguration ourInstance;
+    // volatile: peek() reads it without the lock.
+    private static volatile LogConfiguration ourInstance;
 
     public static synchronized LogConfiguration getInstance(Context context) {
         if (ourInstance == null) {
@@ -42,6 +43,11 @@ public class LogConfiguration {
             }
             loadConfiguration(context);
         }
+        return ourInstance;
+    }
+
+    /** The configuration if it was already read, else null; never waits for the lock. */
+    public static LogConfiguration peek() {
         return ourInstance;
     }
 

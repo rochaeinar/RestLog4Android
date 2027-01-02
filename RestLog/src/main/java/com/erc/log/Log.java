@@ -1,15 +1,20 @@
 package com.erc.log;
 
+import android.os.Looper;
+
 import com.erc.log.async.AsyncLogDispatcher;
 import com.erc.log.configuration.FilterValidator;
 import com.erc.log.configuration.Level;
 import com.erc.log.configuration.LogConfiguration;
 import com.erc.log.containers.LOG;
 import com.erc.log.helpers.FileHelper;
+import com.erc.log.helpers.LogGate;
 import com.erc.log.helpers.StringUtil;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class Log {
 
@@ -113,7 +118,34 @@ public class Log {
         addLog(Level.VERBOSE, StringUtil.format(message, parameters), tag);
     }
 
+    // One thread, so the logs that wait for the configuration keep their order (LogGate).
+    private static volatile ExecutorService deferred;
+
     private static void addLog(Level level, String message, String... tag) {
+        long loggedAt = System.currentTimeMillis();
+        if (LogGate.defers(LogConfiguration.peek() != null, Looper.myLooper() == Looper.getMainLooper())) {
+            deferredLogs().execute(() -> addLogNow(level, message, loggedAt, tag));
+            return;
+        }
+        addLogNow(level, message, loggedAt, tag);
+    }
+
+    private static ExecutorService deferredLogs() {
+        if (deferred == null) {
+            synchronized (Log.class) {
+                if (deferred == null) {
+                    deferred = Executors.newSingleThreadExecutor(runnable -> {
+                        Thread thread = new Thread(runnable, "restlog-deferred");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+                }
+            }
+        }
+        return deferred;
+    }
+
+    private static void addLogNow(Level level, String message, long loggedAt, String... tag) {
         LogConfiguration configuration = LogConfiguration.getInstance(AppContext.getContext());
 
         // Cheap, in-memory checks run on the caller thread so we never build/queue logs
@@ -124,6 +156,7 @@ public class Log {
 
         String tag_ = tag.length > 0 ? tag[0] : getTag();
         LOG log = new LOG(level, tag_, message);
+        log.setDate(loggedAt);
 
         if (!FilterValidator.isValidFilter(log)) {
             return;
